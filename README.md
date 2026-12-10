@@ -74,6 +74,7 @@ Gradle 빌드는 컴파일·패키징을 확인하며 API 동작을 자동 검�
 | `POST /api/auth/login` | JSON 로그인, 새 CSRF 토큰 반환 |
 | `GET /api/me`, `POST /api/logout` | 로그인 계정·로그아웃 |
 | `/api/schedule`, `/api/shifts`, `/api/status` | 시간표·근무 구간·현황 |
+| `/api/shift-slips` | 근무 변경 전표. `GET ?week=` 주별 조회(로그인), 생성·수정·삭제·확정(관리자). 아래 "근무 변경 전표" 절 참고 |
 | `/api/staff`, `/api/teachers`, `/api/duty` | 근무자·선생님·당직 |
 | `/api/issues` | 이슈. `GET ?day=`·`?week=`·`?category=`는 기간(`day`~`end_day`)이 그 날짜·주와 겹치는 이슈를 최신 등록순 최대 200건 반환. `POST`·`PUT /{id}` 본문 `{day, end_day?, category, title, body}`에서 `day`는 시작일, `end_day`는 종료일(`day` 이상). 생략 시 등록은 `day`와 같게, 수정은 기존 값을 유지하되 새 `day`보다 앞서면 `day`로 맞춤. `PATCH /{id}` `{done}` 완료, `DELETE /{id}` 삭제 |
 | `/api/tagging`, `/api/archive` | 태깅·과월호 |
@@ -141,7 +142,7 @@ AUDIT.md                         개편 전 리뷰와 조치 결과
 
 ## 코드 구조
 
-`auth`, `user`, `staff`, `teacher`, `schedule`, `duty`, `issue`, `inquiry`, `tagging`, `archive`,
+`auth`, `user`, `staff`, `teacher`, `schedule`(시간표·근무 변경 전표), `duty`, `issue`, `inquiry`, `tagging`, `archive`,
 `regulation`(규정·전화 응대 챗봇), `health` 패키지 안에서 계층을 나눈다.
 
 | 계층 | 책임 |
@@ -200,3 +201,27 @@ Flyway는 DB 스키마만 적용하며 계정을 생성하지 않는다. 새 DB�
 | `DELETE /schedule/hours/{staff_id}` | 조정값을 지워 확정표 계산값으로 복원 |
 
 조회는 로그인, 저장·복사·복원은 관리자 권한과 CSRF 토큰이 필요하다. 확정표는 09:00~22:00·30분 단위·같은 사람 같은 요일 겹침을 검증하고 한 트랜잭션으로 교체한다. 퇴직자의 기존 확정 근무는 유지할 수 있다. 시간 조정은 0~3900분의 30분 단위, 데스크 시간은 총 시간 이하, 오픈·마감은 각각 0~5회다.
+
+## 근무 변경 전표
+
+주간 시간표(`shifts`)를 바꾸는 요청을 전표로 남기고, 관리자가 확정하면 `shifts`에 반영한다. 여러 날짜에 걸친 변경도 전표 1장이다. 전표 1장은 신청인 1명(재직 근무자)·변경 줄 1~50개이고, 줄마다 근무일(`day`)을 가진다. 한 전표의 줄 날짜는 모두 같은 주(월~일)의 평일이어야 한다(주말은 400 "평일 날짜를 선택해주세요.", 다른 주가 섞이면 400 "전표 내용을 확인해주세요."). 전표의 `day`는 줄 날짜 중 가장 이른 날이며 서버가 저장 때 계산한다(주 조회·정렬용). `V13__shift_slips.sql`이 `shift_slips`·`shift_slip_lines`를 만든다.
+
+- 줄 종류는 `cancel`(변경 전만), `add`(변경 후만), `change`(같은 사람·같은 날짜에서 시작·끝·역할만 바뀜, 전후가 같으면 400)다. `cancel`·`change` 줄의 `day`는 대상 근무의 날짜와 같아야 한다. 사람이나 날짜가 바뀌면 `cancel`(원래 날짜) + `add`(새 날짜)로 나눈다.
+- 상태는 `requested`(요청 중)·`confirmed`(확정)이며 `confirmed_at`이 비어 있으면 요청 중이다. 확정된 전표는 수정·삭제·재확정할 수 없다. 되돌리려면 반대 내용의 전표를 새로 만든다.
+- 변경 후 시간은 09:00~22:00·30분 단위·`desk`/`general`이고, 결과 시간표에서 같은 날 같은 사람의 근무가 겹치면 안 된다(줄의 `day`별로 따로 계산). `add`·`change` 대상과 신청인은 재직자여야 하며, 퇴직자의 기존 근무는 `cancel`만 할 수 있다.
+- 저장(생성·수정)과 확정 때 모두 `cancel`·`change` 줄의 변경 전 값(근무 id·사람·시작·끝·역할)이 지금 `shifts`와 같은지 비교한다. 요청 중인 다른 전표에 이미 들어간 근무는 넣을 수 없다. 요청 중 전표끼리의 겹침은 실제 `shifts` 기준으로만 보므로, 나중에 확정하는 쪽이 409가 된다.
+- 근무가 `/api/shifts` 삭제나 확정표 덮어쓰기로 지워지면 줄의 `shift_id`가 NULL이 되고, 그 전표는 확정 때 409다. 확정 후 `cancel` 줄은 `shift_id`가 NULL, `add` 줄은 새로 만든 근무 id를 가진다.
+- 발급 시각(`issued_at`)은 UTC로 저장하고 수정 때 갱신한다. 쓰기는 모두 쓰기 잠금 안의 한 트랜잭션이며, 확정은 모든 날짜의 줄을 전부 반영하거나 전부 실패한다.
+- 2단계까지는 `/api/shifts` 직접 수정이 남아 있으며 3단계에서 제거한다.
+
+| 경로 (`/library-dashboard/api` 기준) | 권한 | 동작 |
+| --- | --- | --- |
+| `GET /shift-slips?week=YYYY-MM-DD` | 로그인 | 그 날짜가 속한 주(월~일)의 전표를 `day`, `id` 오름차순 배열로. `week`가 없으면 이번 주 |
+| `POST /shift-slips` | 관리자 | `{applicant_id, lines}`로 생성. 201 전표 1개 |
+| `PUT /shift-slips/{id}` | 관리자 | 요청 중 전표의 `{applicant_id, lines}` 전체 교체(같은 주 안에서 줄 날짜도 바꿀 수 있음, 전표 `day`·`issued_at` 갱신). 200 전표 |
+| `DELETE /shift-slips/{id}` | 관리자 | 요청 중 전표 삭제. `{ok: true}` |
+| `POST /shift-slips/{id}/confirm` | 관리자 | 본문 없음. 줄의 `day` 기준으로 검증 후 `shifts`에 반영. 200 전표 |
+
+전표는 `{id, day, applicant_id, status, issued_at, confirmed_at, lines: [{day, kind, shift_id, staff_id, before, after}]}`이고 `before`·`after`는 `{start, end, role}` 또는 `null`이다. 요청 줄은 같은 모양이며 `add`는 `shift_id`·`before`를, `cancel`은 `after`를 빼거나 `null`로 보낸다.
+
+409 조건: 변경 전 값이 지금 시간표와 다름(근무 삭제 포함), 요청 중인 다른 전표에 들어 있는 근무, 결과 시간표에서 같은 사람 근무 겹침, 확정된 전표 수정·삭제, 이미 확정된 전표 재확정. 없는 전표는 404, 입력 모양·시간·재직 오류는 400이다.

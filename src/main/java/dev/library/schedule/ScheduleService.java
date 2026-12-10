@@ -134,13 +134,18 @@ public class ScheduleService {
       fail("근무자와 시간을 확인해주세요.");
     long staffId = id(body.get("staff_id"), "근무자");
     long start = ((Number) body.get("start")).longValue(), end = ((Number) body.get("end")).longValue();
-    Object role = body.get("role");
+    var role = time(start, end, body.get("role"));
+    var person = staff.findById(staffId).filter(found -> !active || found.isActive())
+        .orElseThrow(() -> new AppException(400, active ? "재직 중인 근무자를 선택해주세요." : "근무자를 찾을 수 없습니다."));
+    return new ShiftInput(person, (int) start, (int) end, role);
+  }
+
+  /** 09:00~22:00, 30-minute steps, desk/general. Shared with shift slips. */
+  static ShiftRole time(long start, long end, Object role) {
     if (start < 540 || end > 1320 || start >= end || start % 30 != 0 || end % 30 != 0
         || role == null || !List.of("desk", "general").contains(role))
       fail("근무 시간은 09:00~22:00 사이의 30분 단위입니다.");
-    var person = staff.findById(staffId).filter(found -> !active || found.isActive())
-        .orElseThrow(() -> new AppException(400, active ? "재직 중인 근무자를 선택해주세요." : "근무자를 찾을 수 없습니다."));
-    return new ShiftInput(person, (int) start, (int) end, ShiftRole.valueOf(((String) role).toUpperCase(Locale.ROOT)));
+    return ShiftRole.valueOf(((String) role).toUpperCase(Locale.ROOT));
   }
 
   private void apply(Shift shift, Map<String, Object> body, long exclude) {
