@@ -57,8 +57,37 @@ public class CleaningService {
       fail("청소 담당 인원을 확인해주세요. 재직 근무자는 " + people.size() + "명입니다.");
     if (draws.findByMonth(month).isPresent() && !replace)
       throw new AppException(409, "이미 추첨한 월입니다.");
+    var done = served(month, people);
     Collections.shuffle(people, new SecureRandom());
+    // Stable sort: people not yet drawn this round come first; the rest only fill a shortfall.
+    people.sort(Comparator.comparing(person -> done.contains(person.getId())));
     return save(month, people.subList(0, number(count)), actor);
+  }
+
+  // Ids drawn in the current round, from the months before `month`.
+  private Set<Long> served(LocalDate month, List<Staff> people) {
+    var byDraw = assignments.findAllByOrderByStaffIdAsc().stream()
+        .collect(Collectors.groupingBy(a -> a.getDraw().getId(),
+            Collectors.mapping(a -> a.getStaff().getId(), Collectors.toList())));
+    var history = draws.findAllByOrderByMonthDesc().reversed().stream()
+        .filter(draw -> draw.getMonth().isBefore(month))
+        .map(draw -> byDraw.getOrDefault(draw.getId(), List.<Long>of())).toList();
+    return served(history, people.stream().map(Staff::getId).collect(Collectors.toSet()));
+  }
+
+  // Rotation: once every active person has been drawn, a new round starts. In the month that
+  // closes a round, people drawn again (already served before it) carry into the new round.
+  static Set<Long> served(List<List<Long>> monthsAsc, Set<Long> active) {
+    var done = new HashSet<Long>();
+    for (var selected : monthsAsc) {
+      var before = new HashSet<>(done);
+      selected.stream().filter(active::contains).forEach(done::add);
+      if (done.containsAll(active)) {
+        done = new HashSet<>(selected);
+        done.retainAll(before);
+      }
+    }
+    return done;
   }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
