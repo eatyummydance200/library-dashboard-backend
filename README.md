@@ -74,7 +74,9 @@ Gradle 빌드는 컴파일·패키징을 확인하며 API 동작을 자동 검�
 | `POST /api/auth/login` | JSON 로그인, 새 CSRF 토큰 반환 |
 | `GET /api/me`, `POST /api/logout` | 로그인 계정·로그아웃 |
 | `/api/schedule`, `/api/shifts`, `/api/status` | 시간표·근무 구간·현황 |
-| `/api/staff`, `/api/teachers`, `/api/duty` | 근무자·선생님·당직 |
+| `/api/staff`, `/api/teachers`, `/api/duty` | 근무자·선생님·당직. 근무자 응답은 `{id, name, phone, active, work_type}`. `POST`·`PUT /api/staff/{id}` 본문의 선택 필드 `work_type`은 `national`·`service4`·`service6`·`null`(미지정)이고, 그 외 값은 400 "근로 유형을 확인해주세요."다. 등록에서 생략하면 미지정, 수정에서 생략하면 기존 값을 유지한다 |
+| `GET /api/work-hours` | 학기당 근무 시간(로그인). `{staff:[{staff_id, name, work_type, period_start, period_end, prior_minutes, days:[{day, minutes}]}]}`. 재직 근무자만 id 순서로 반환한다. `days`는 그 사람 기간(양끝 포함) 안 `shifts`의 날짜별 합(분)이며 날짜 순서다 |
+| `PATCH /api/work-hours/{staff_id}` | 조정 시간 `{prior_minutes}` 저장(관리자). 0~30000의 30 배수가 아니면 400 "조정 시간은 0~500시간 사이의 30분 단위입니다.", 없는 근무자는 404. `{ok:true}` 반환 |
 | `/api/issues` | 이슈. `GET ?day=`·`?week=`·`?category=`는 기간(`day`~`end_day`)이 그 날짜·주와 겹치는 이슈를 최신 등록순 최대 200건 반환. `POST`·`PUT /{id}` 본문 `{day, end_day?, category, title, body}`에서 `day`는 시작일, `end_day`는 종료일(`day` 이상). 생략 시 등록은 `day`와 같게, 수정은 기존 값을 유지하되 새 `day`보다 앞서면 `day`로 맞춤. `PATCH /{id}` `{done}` 완료, `DELETE /{id}` 삭제 |
 | `/api/tagging`, `/api/archive` | 태깅·과월호 |
 | `/api/users`, `/api/password` | 관리자 계정 관리·비밀번호 변경 |
@@ -200,3 +202,20 @@ Flyway는 DB 스키마만 적용하며 계정을 생성하지 않는다. 새 DB�
 | `DELETE /schedule/hours/{staff_id}` | 조정값을 지워 확정표 계산값으로 복원 |
 
 조회는 로그인, 저장·복사·복원은 관리자 권한과 CSRF 토큰이 필요하다. 확정표는 09:00~22:00·30분 단위·같은 사람 같은 요일 겹침을 검증하고 한 트랜잭션으로 교체한다. 퇴직자의 기존 확정 근무는 유지할 수 있다. 시간 조정은 0~3900분의 30분 단위, 데스크 시간은 총 시간 이하, 오픈·마감은 각각 0~5회다.
+
+## 근로 유형과 학기당 근무 시간
+
+근무자(`staff`)마다 근로 유형 `work_type`과 조정 시간 `prior_minutes`를 하나씩 둔다(`V13__staff_work_hours.sql`). 기존 근무자는 유형 미지정(`NULL`), 조정 0분으로 시작한다.
+
+| 유형 (`work_type`) | 하루 | 주 | 월 | 총 | 기간 |
+| --- | --- | --- | --- | --- | --- |
+| `national` 국가근로 | 8h | 40h | 80h | 400h | 9/1 ~ 다음 해 2/12 |
+| `service4` 봉사장학 4개월 | 8h | 제한 없음 | 100h | 320h | 9/1 ~ 같은 해 12/31 |
+| `service6` 봉사장학 6개월 | 8h | 제한 없음 | 100h | 480h | 9/1 ~ 다음 해 2월 말일 |
+| 미지정 (`null`) | - | - | - | - | `service6`과 같음(달력 범위용) |
+
+- 기간 시작은 오늘(KST)이 9~12월이면 그해 9/1, 1~8월이면 전년 9/1이다. 봄 학기(3월~) 기간은 아직 정하지 않아 가을 기간만 계산한다(`WorkType.term`).
+- 일한 시간은 기간 안 `shifts`의 날짜별 합이다. 오늘 기준 완료·예정 구분과 합계는 프론트가 계산한다.
+- 한도 값은 프론트 상수로만 표시하고 서버는 강제하지 않는다.
+- 조정(`prior_minutes`)은 대시보드를 쓰기 전에 일한 시간이다. 0~30000분(500시간), 30분 단위이며 학기 합계에만 더한다. 주간 "조정됨" 값(`staff_hour_overrides`, `/api/schedule/hours`)과는 별개이며 서로 반영하지 않는다.
+- 조회는 로그인한 모든 계정, 조정·근로 유형 수정은 관리자만 할 수 있다.

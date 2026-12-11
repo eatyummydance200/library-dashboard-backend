@@ -9,6 +9,7 @@ import dev.library.security.CurrentUser;
 import dev.library.staff.Staff;
 import dev.library.staff.StaffRepository;
 import dev.library.staff.StaffResponse;
+import dev.library.staff.WorkType;
 import dev.library.user.UserRepository;
 import java.time.*;
 import java.util.*;
@@ -126,6 +127,34 @@ public class ScheduleService {
     actor.requireAdmin();
     lock.acquire();
     hours.findByStaffId(id).ifPresent(hours::delete);
+    return ok();
+  }
+
+  public Object workHours() {
+    LocalDate today = LocalDate.now(KOREA);
+    // 미지정 기간이 가장 넓으니 한 번 읽고 사람별 종료일로 자른다
+    var widest = WorkType.term(null, today);
+    var days = new HashMap<Long, List<WorkHoursResponse.Day>>();
+    for (Object[] row : shifts.dailyMinutes(widest.start(), widest.end()))
+      days.computeIfAbsent((Long) row[0], key -> new ArrayList<>())
+          .add(new WorkHoursResponse.Day((LocalDate) row[1], ((Number) row[2]).intValue()));
+    return Map.of("staff", staff.findByActiveTrueOrderByIdAsc().stream().map(person -> {
+      var term = WorkType.term(person.getWorkType(), today);
+      return new WorkHoursResponse(person.getId(), person.getName(), WorkType.apiValue(person.getWorkType()),
+          term.start(), term.end(), person.getPriorMinutes(),
+          days.getOrDefault(person.getId(), List.of()).stream().filter(d -> !d.day().isAfter(term.end())).toList());
+    }).toList());
+  }
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public Object savePriorMinutes(long id, Map<String, Object> body, CurrentUser actor) {
+    actor.requireAdmin();
+    Object value = body.get("prior_minutes");
+    if (!integer(value) || ((Number) value).longValue() < 0 || ((Number) value).longValue() > 30000
+        || ((Number) value).longValue() % 30 != 0) fail("조정 시간은 0~500시간 사이의 30분 단위입니다.");
+    lock.acquire();
+    var person = staff.findById(id).orElseThrow(() -> new AppException(404, "근무자를 찾을 수 없습니다."));
+    person.setPriorMinutes(number(value));
     return ok();
   }
 

@@ -30,10 +30,12 @@ public class StaffService {
   public Object addStaff(Map<String, Object> body, CurrentUser actor) {
     actor.requireAdmin();
     var values = person(body);
+    var workType = WorkType.parse(body.get("work_type"));
     lock.acquire();
     var staff = new Staff();
     staff.setName(values[0]);
     staff.setPhone(values[1]);
+    staff.setWorkType(workType);
     repository.save(staff);
     return ok();
   }
@@ -43,11 +45,14 @@ public class StaffService {
     actor.requireAdmin();
     var values = person(body);
     boolean active = bool(body.getOrDefault("active", true), "재직 상태를 확인해주세요.");
+    var workType = WorkType.parse(body.get("work_type"));
     lock.acquire();
     var staff = repository.findById(id).orElseThrow(() -> new AppException(404, "근무자를 찾을 수 없습니다."));
     staff.setName(values[0]);
     staff.setPhone(values[1]);
     staff.setActive(active);
+    // 키가 없으면 기존 값 유지, null이면 미지정
+    if (body.containsKey("work_type")) staff.setWorkType(workType);
     return ok();
   }
 }

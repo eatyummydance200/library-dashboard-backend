@@ -10,4 +10,7 @@ public interface ShiftRepository extends JpaRepository<Shift, Long> {
   boolean existsByDayGreaterThanEqualAndDayLessThan(LocalDate start, LocalDate end);
   @Query("select count(s) > 0 from Shift s where s.day = :day and s.staff.id = :staffId and s.start < :end and s.end > :start and s.id <> :exclude")
   boolean overlaps(LocalDate day, Long staffId, int start, int end, Long exclude);
+  /** [staff_id, day, minutes] rows, ordered by staff and day. */
+  @Query("select s.staff.id, s.day, sum(s.end - s.start) from Shift s where s.day between :start and :end group by s.staff.id, s.day order by s.staff.id, s.day")
+  List<Object[]> dailyMinutes(LocalDate start, LocalDate end);
 }
