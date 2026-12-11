@@ -44,6 +44,16 @@ public class ScheduleController {
     return service.resetWeeklyHours(id, (CurrentUser) r.getAttribute("user"));
   }
 
+  @GetMapping("/api/work-hours")
+  Object workHours() {
+    return service.workHours();
+  }
+
+  @PatchMapping("/api/work-hours/{id}")
+  Object savePriorMinutes(@PathVariable long id, @RequestBody Map<String, Object> d, HttpServletRequest r) {
+    return service.savePriorMinutes(id, d, (CurrentUser) r.getAttribute("user"));
+  }
+
   @PostMapping("/api/shifts")
   ResponseEntity<?> addShift(@RequestBody Map<String, Object> d, HttpServletRequest r) {
     return ResponseEntity.status(201).body(service.addShift(d, (CurrentUser) r.getAttribute("user")));

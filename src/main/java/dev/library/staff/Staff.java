@@ -18,6 +18,14 @@ public class Staff {
   @Column(name = "active", nullable = false)
   private boolean active = true;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "work_type", length = 16)
+  private WorkType workType;
+
+  /** 대시보드를 쓰기 전에 일한 시간(분). */
+  @Column(name = "prior_minutes", nullable = false)
+  private int priorMinutes;
+
   protected Staff() {}
 
   public Long getId() {
@@ -46,5 +54,21 @@ public class Staff {
 
   public void setActive(boolean active) {
     this.active = active;
+  }
+
+  public WorkType getWorkType() {
+    return workType;
+  }
+
+  public void setWorkType(WorkType workType) {
+    this.workType = workType;
+  }
+
+  public int getPriorMinutes() {
+    return priorMinutes;
+  }
+
+  public void setPriorMinutes(int priorMinutes) {
+    this.priorMinutes = priorMinutes;
   }
 }
