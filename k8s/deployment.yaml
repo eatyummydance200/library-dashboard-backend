@@ -26,7 +26,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: api
-          image: ghcr.io/eatyummydance200/library-dashboard:104a3f0e04c9c11e5b28faf75a12d65769310731
+          image: ghcr.io/eatyummydance200/library-dashboard:c1577555e3fa49a00f1376b7cd589a652f4a2bf2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
