@@ -85,8 +85,6 @@ public class RegulationQuestionService {
     lock.acquire();
     var question = repository.findById(id).orElseThrow(() -> new AppException(404, "질문 기록을 찾을 수 없습니다."));
     if (resolved != null) actor.requireAdmin();
-    if (flagged != null && !"admin".equals(actor.role()) && !question.getUser().getId().equals(actor.id()))
-      throw new AppException(403, "본인 질문만 표시할 수 있습니다.");
     Instant now = Instant.now();
     if (flagged != null) {
       if (flag) {

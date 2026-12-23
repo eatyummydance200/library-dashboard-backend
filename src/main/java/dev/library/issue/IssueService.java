@@ -92,8 +92,6 @@ public class IssueService {
     lock.acquire();
     var issue = repository.findById(id).orElse(null);
     if (issue == null) return ok();
-    if (!"admin".equals(actor.role()) && (issue.isDone() || !issue.getAuthor().getId().equals(actor.id())))
-      throw new AppException(403, "진행 중인 본인 이슈만 삭제할 수 있습니다.");
     repository.delete(issue);
     return ok();
   }
@@ -108,8 +106,6 @@ public class IssueService {
     String contents = text(body.get("body"), "내용", 1500, true);
     lock.acquire();
     var issue = repository.findById(id).orElseThrow(() -> new AppException(404, "이슈를 찾을 수 없습니다."));
-    if (!"admin".equals(actor.role()) && !issue.getAuthor().getId().equals(actor.id()))
-      throw new AppException(403, "작성자나 관리자만 수정할 수 있습니다.");
     if (issue.isDone()) throw new AppException(409, "완료된 이슈는 다시 연 뒤 수정해주세요.");
     if (endDay == null) endDay = issue.getEndDay().isBefore(day) ? day : issue.getEndDay();
     issue.setDay(day);

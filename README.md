@@ -53,7 +53,7 @@ $env:REGULATIONS_SEED_DIR = '..\..\regulations-seed'
 
 최초 관리자 등록 이후 계정과 근무자는 해당 API에서 등록한다. 계정 생성 API에는 관리자 권한이 필요하다.
 
-계정 권한은 `admin`·`worker`·`viewer`다. `viewer`(보기 전용)는 조회만 할 수 있다. 로그인·로그아웃 외 쓰기와 `/api/teachers`는 403 "보기 전용 계정입니다."이고, `GET /api/staff`의 `phone`은 `null`로 내려간다.
+계정 권한은 `admin`·`viewer` 두 가지다. `admin`은 모든 조회·쓰기를 할 수 있고, 작성자·담당자 본인만 허용하는 규칙은 없다. `viewer`(보기 전용)는 조회만 할 수 있다. 로그인·로그아웃 외 쓰기와 `/api/teachers`는 403 "보기 전용 계정입니다."이고, `GET /api/staff`의 `phone`은 `null`로 내려간다.
 
 ```bash
 ./gradlew build
@@ -73,19 +73,20 @@ Gradle 빌드는 컴파일·패키징을 확인하며 API 동작을 자동 검�
 | `GET /api/auth/csrf` | 로그인 전 CSRF 토큰 |
 | `POST /api/auth/login` | JSON 로그인, 새 CSRF 토큰 반환 |
 | `GET /api/me`, `POST /api/logout` | 로그인 계정·로그아웃 |
-| `/api/schedule`, `/api/shifts`, `/api/status` | 시간표·근무 구간·현황 |
+| `/api/schedule`, `/api/shifts`, `/api/status` | 시간표·근무 구간·현황. `GET /api/schedule?week=`는 `{week, staff, shifts, holidays, notes}`(그 주 월~일의 휴일·일정), `?from=&to=`(양끝 포함, 최대 366일)는 `{from, to, staff, shifts, holidays, notes}`이며 있으면 `week`는 무시한다. 둘 중 하나만 있거나 형식 오류·`from > to`·366일 초과는 400 "조회 기간을 확인해주세요." |
+| `/api/terms`, `/api/holidays`, `/api/notes` | 학기·방학 기간, 휴일, 날짜 일정. 아래 "기간과 휴일" 참고 |
 | `/api/staff`, `/api/teachers`, `/api/duty` | 근무자·선생님·당직. 근무자 응답은 `{id, name, phone, active, work_type}`. `POST`·`PUT /api/staff/{id}` 본문의 선택 필드 `work_type`은 `national`·`service4`·`service6`·`null`(미지정)이고, 그 외 값은 400 "근로 유형을 확인해주세요."다. 등록에서 생략하면 미지정, 수정에서 생략하면 기존 값을 유지한다 |
 | `GET /api/work-hours` | 학기당 근무 시간(로그인). `{staff:[{staff_id, name, work_type, period_start, period_end, prior_minutes, days:[{day, minutes}]}]}`. 재직 근무자만 id 순서로 반환한다. `days`는 그 사람 기간(양끝 포함) 안 `shifts`의 날짜별 합(분)이며 날짜 순서다 |
 | `PATCH /api/work-hours/{staff_id}` | 조정 시간 `{prior_minutes}` 저장(관리자). 0~30000의 30 배수가 아니면 400 "조정 시간은 0~500시간 사이의 30분 단위입니다.", 없는 근무자는 404. `{ok:true}` 반환 |
 | `/api/issues` | 이슈. `GET ?day=`·`?week=`·`?category=`는 기간(`day`~`end_day`)이 그 날짜·주와 겹치는 이슈를 최신 등록순 최대 200건 반환. `POST`·`PUT /{id}` 본문 `{day, end_day?, category, title, body}`에서 `day`는 시작일, `end_day`는 종료일(`day` 이상). 생략 시 등록은 `day`와 같게, 수정은 기존 값을 유지하되 새 `day`보다 앞서면 `day`로 맞춤. `PATCH /{id}` `{done}` 완료, `DELETE /{id}` 삭제 |
 | `/api/tagging`, `/api/archive` | 태깅·과월호 |
-| `/api/users`, `/api/password` | 관리자 계정 관리·비밀번호 변경 |
+| `/api/users`, `/api/password` | 관리자 계정 관리·비밀번호 변경. `POST /api/users`의 `role`은 필수이며 `admin`·`viewer`만 받는다. 생략·그 외 값은 400 "권한을 확인해주세요." |
 | `GET`·`PUT /api/manual` | 근로학생 매뉴얼 `{content, updated_at, updated_by}` 조회(로그인)·저장(관리자, 최대 200,000자) |
 | `POST /api/manual/images`, `GET /api/manual/images/{name}` | 매뉴얼 이미지 업로드(관리자, multipart `file`, PNG·JPEG·GIF·WEBP 5MB 이하, `{name}` 반환. 파일 이름이 영문·숫자·`._-`만 쓰고 확장자가 형식과 맞으며 아직 없으면 그 이름을 유지, 아니면 UUID)·조회(로그인) |
 | `/api/inquiries` | 개발자 문의 `POST {category,title,body}` 등록(로그인, DB 저장 후 Slack 알림). `category`는 `feature`·`improvement`·`bug`·`other`. 조회 API는 없다 |
 | `GET`·`PUT /api/regulations` | 전화 응대 규정 `{content, updated_at, updated_by}` 조회(로그인, 없으면 `{content:"", updated_at:null, updated_by:null}`)·저장(관리자, 1~200,000자) |
-| `POST /api/regulations/questions` | 챗봇 질문 `{question}`(1~500자, 관리자·근로학생). 201 `{id, outcome, answer, sections, extensions:[{number, place}], today_count, warn}`. `outcome`은 `answered`·`not_found`·`refused`. 같은 계정의 오늘(KST) 질문이 100회를 넘으면 `warn`이 `true`가 되지만 막지는 않는다. 키 없음·규정 없음·키 오류는 503, 응답 실패·잘림은 502이며 실패한 호출은 기록하지 않는다 |
-| `PATCH /api/regulations/questions/{id}` | `{flagged?, note?, resolved?}`. `flagged`는 본인 질문 또는 관리자, `resolved`는 관리자만 바꾼다. `flagged:true`는 표시 시각·메모(500자 이하)를 저장하고 커밋 후 Slack으로 알린다. `flagged:false`는 표시·메모·보완 완료를 지운다. 기록 1건 반환 |
+| `POST /api/regulations/questions` | 챗봇 질문 `{question}`(1~500자, 관리자). 201 `{id, outcome, answer, sections, extensions:[{number, place}], today_count, warn}`. `outcome`은 `answered`·`not_found`·`refused`. 같은 계정의 오늘(KST) 질문이 100회를 넘으면 `warn`이 `true`가 되지만 막지는 않는다. 키 없음·규정 없음·키 오류는 503, 응답 실패·잘림은 502이며 실패한 호출은 기록하지 않는다 |
+| `PATCH /api/regulations/questions/{id}` | `{flagged?, note?, resolved?}`. `flagged`와 `resolved`는 관리자가 바꾼다. `flagged:true`는 표시 시각·메모(500자 이하)를 저장하고 커밋 후 Slack으로 알린다. `flagged:false`는 표시·메모·보완 완료를 지운다. 기록 1건 반환 |
 | `GET /api/regulations/questions?filter=` | 질문 기록(관리자). `filter`는 `flagged`(기본)·`not_found`(규정에 없음·거절)·`all`이다. `{summary:{today_count, month_count, month_cost_usd}, items}`를 미해결 먼저, 최신순으로 최대 200건 반환한다. 비용은 참고값 |
 
 위 경로 앞에는 `/library-dashboard`를 붙인다. 로그인 본문은 `{"username":"...","password":"..."}`다. 모든 쓰기는 세션 쿠키와 `X-CSRF-Token`을 사용한다. 로그인 후 새 토큰을 사용한다. 미인증은 JSON 401, 권한·CSRF 오류는 403, 충돌은 409다. 요청 본문은 최대 64KB다(매뉴얼·규정 저장 2MB, 이미지 업로드 6MB 예외).
@@ -96,8 +97,9 @@ Gradle 빌드는 컴파일·패키징을 확인하며 API 동작을 자동 검�
 
 - 업무 날짜·당직 초기화는 `Asia/Seoul`, 기록 시각은 UTC다.
 - 근무는 평일 09:00~22:00, 30분 단위다. 같은 사람의 겹친 근무와 이미 시간표가 있는 주로 복사는 거절한다.
+- 휴일에는 근무를 추가하거나 옮길 수 없고, 국가근로 종료일 다음 날부터는 국가근로 학생을 배정할 수 없다(아래 "기간과 휴일").
 - 업무상의 `desk` 근무 역할은 유지한다. 제거 대상은 앱 배포 관리 기능이다.
-- 과월호는 재직 근무자 7명에게 배정한다. 담당 변경 시 항목 ID·완료 상태·완료자·시각을 보존한다. 근무자는 본인 담당만 완료 처리한다.
+- 과월호는 재직 근무자 7명에게 배정한다. 담당 변경 시 항목 ID·완료 상태·완료자·시각을 보존한다.
 - Flyway가 `src/main/resources/db/migration`의 버전별 SQL을 적용한다. 적용된 SQL은 수정하지 않고 새 버전을 추가한다.
 - 챗봇 질문 기록은 영구 보관하며 자동 삭제하지 않는다. Claude 호출(타임아웃 25초, 재시도 1회)은 DB 트랜잭션과 쓰기 잠금 밖에서 하고, 기록 저장만 짧은 트랜잭션으로 한다.
 - Service의 `@Transactional`이 업무 단위 트랜잭션을 관리한다. 조회는 read-only·repeatable read, 쓰기는 read committed다. 작은 팀을 기준으로 PostgreSQL advisory transaction lock이 Pod 사이의 쓰기를 보호한다. 파일 H2의 쓰기 잠금도 메서드 반환 시점이 아니라 커밋·롤백까지 유지한다.
@@ -143,7 +145,7 @@ AUDIT.md                         개편 전 리뷰와 조치 결과
 
 ## 코드 구조
 
-`auth`, `user`, `staff`, `teacher`, `schedule`, `duty`, `issue`, `inquiry`, `tagging`, `archive`,
+`auth`, `user`, `staff`, `teacher`, `schedule`, `term`(기간·휴일), `duty`, `issue`, `inquiry`, `tagging`, `archive`,
 `regulation`(규정·전화 응대 챗봇), `health` 패키지 안에서 계층을 나눈다.
 
 | 계층 | 책임 |
@@ -196,7 +198,7 @@ Flyway는 DB 스키마만 적용하며 계정을 생성하지 않는다. 새 DB�
 | --- | --- |
 | `GET /schedule/original` | 확정표 조회. `shifts[].weekday`는 1(월)~5(금), 비어 있으면 `saved: false` |
 | `PUT /schedule/original` | `{shifts: [{staff_id, weekday, start, end, role}]}`로 전체 교체 |
-| `POST /schedule/original/copy` | `{target, overwrite}`. 대상 주에 근무가 있고 overwrite가 아니면 `{ok: false, existing}`. 퇴직자 근무는 빼고 `{ok: true, count, skipped}` |
+| `POST /schedule/original/copy` | `{target, overwrite}`. 대상 주에 근무가 있고 overwrite가 아니면 `{ok: false, existing}`. 퇴직자 근무는 빼고 `{ok: true, count, skipped, holiday_skipped, national_skipped}`. `skipped`는 퇴직자, `holiday_skipped`는 휴일, `national_skipped`는 국가근로 종료 후 날짜라 건너뛴 수 |
 | `GET /schedule/hours` | `{overrides: [...]}`로 조정값 조회 |
 | `PUT /schedule/hours/{staff_id}` | `{total_minutes, desk_minutes, opens, closes}` 저장 |
 | `DELETE /schedule/hours/{staff_id}` | 조정값을 지워 확정표 계산값으로 복원 |
@@ -219,3 +221,48 @@ Flyway는 DB 스키마만 적용하며 계정을 생성하지 않는다. 새 DB�
 - 한도 값은 프론트 상수로만 표시하고 서버는 강제하지 않는다.
 - 조정(`prior_minutes`)은 대시보드를 쓰기 전에 일한 시간이다. 0~30000분(500시간), 30분 단위이며 학기 합계에만 더한다. 주간 "조정됨" 값(`staff_hour_overrides`, `/api/schedule/hours`)과는 별개이며 서로 반영하지 않는다.
 - 조회는 로그인한 모든 계정, 조정·근로 유형 수정은 관리자만 할 수 있다.
+
+## 기간과 휴일
+
+학기·방학 기간은 `work_terms`, 휴일은 `holidays`(`V15__terms_holidays.sql`), 날짜 일정은 `day_notes`(`V16__day_notes.sql`)에 둔다. 근로학생(worker) 계정은 `V14__remove_worker_role.sql`에서 보기 전용·비활성으로 바꿨다. 행은 이슈·과월호 기록 때문에 남기며 로그인과 기존 세션은 막힌다.
+
+- 기간은 이름(40자 이하), 종류(`semester`·`vacation`), 시작일·종료일(양끝 포함, 최대 366일), 국가근로 종료일(선택), 표시 시간대(`display_start`·`display_end`, 분)를 가진다.
+- 기간끼리 날짜가 하루라도 겹치면 409다. 붙어 있는 건 괜찮다(학기 ~12/21, 방학 12/22~).
+- 국가근로 종료일은 기간 안의 날짜다. 그날까지는 배정할 수 있고, 다음 날부터 `work_type = national` 근무자를 배정할 수 없다.
+- 표시 시간대는 540~1320의 30분 단위이고 끝이 시작보다 커야 한다. 생략하면 학기 540~1320, 방학 540~1020이다. 화면 표시용이며 근무 검증 시간대(09:00~22:00)는 바꾸지 않는다.
+- 휴일은 기간과 무관한 전역 목록이며 날짜당 하나다. 이미 근무가 있는 날도 등록할 수 있고, 응답의 `shift_count`로 그날 근무 수를 알려준다. 근무는 자동으로 지우지 않는다.
+- 검증은 `POST /api/shifts`, `PUT /api/shifts/{id}`, `POST /api/schedule/original/copy`에 적용한다. PUT은 날짜를 바꾸지 않아도 그날이 휴일이면 400이며, 그 근무는 삭제만 할 수 있다. 복사는 막지 않고 건너뛴 수를 응답한다. 확정표 저장(`PUT /api/schedule/original`)은 요일 기준이라 적용하지 않는다.
+- 기간을 지워도 그 기간의 근무는 그대로 둔다. 서버는 동시간대 인원·하루 인원·근로 한도를 강제하지 않는다.
+- 날짜 일정은 관리자가 적는 메모(예: 서가 점검)로 하루 하나다. 앞뒤 공백을 지운 뒤 1~20자(코드포인트 기준)이며, 저장하면 덮어쓰고 수정자·시각을 기록한다. 휴일·기간과 독립이라 근무 검증에 영향을 주지 않는다. `GET /api/schedule` 응답의 `notes: [{day, text}]`로 조회하며 범위는 `holidays`와 같고 날짜순이다. 휴일 이름·국가근로 종료·방학 시작 같은 자동 비고는 서버가 만들지 않고 화면이 `holidays`·`/api/terms`로 그린다.
+
+| 경로 (`/library-dashboard/api` 기준) | 동작 |
+| --- | --- |
+| `GET /terms` | `{terms: [{id, name, kind, start_date, end_date, national_end_date, display_start, display_end}]}`, 시작일 순 |
+| `POST /terms` | 위 필드(`id` 제외)로 등록. 201 `{ok: true, id}` |
+| `PUT /terms/{id}` | 전체 교체, 생략 규칙은 등록과 같음. `{ok: true}`, 없으면 404 "기간을 찾을 수 없습니다." |
+| `DELETE /terms/{id}` | `{ok: true}`. 없는 id도 ok |
+| `GET /holidays` | `{holidays: [{id, day, name}]}`, 날짜순 전체 |
+| `POST /holidays` | `{day, name}` 등록. 201 `{ok: true, id, shift_count}` |
+| `PUT /holidays/{id}` | `{day, name}` 수정. `{ok: true, shift_count}`, 없으면 404 "휴일을 찾을 수 없습니다." |
+| `DELETE /holidays/{id}` | `{ok: true}`. 없는 id도 ok |
+| `PUT /notes/{day}` | `{text}`로 그날 일정 저장(없으면 생성, 있으면 교체). `{ok: true}` |
+| `DELETE /notes/{day}` | 그날 일정 삭제. `{ok: true}`. 없어도 ok |
+
+조회는 로그인한 모든 계정, 쓰기는 관리자만 할 수 있다.
+
+| 오류 | 상태 | 문구 |
+| --- | --- | --- |
+| 기간 이름이 비었거나 40자 초과 | 400 | 기간 이름을(를) 확인해주세요. |
+| 기간 종류 오류 | 400 | 기간 종류를 확인해주세요. |
+| 날짜 형식 오류 | 400 | 날짜를 확인해주세요. |
+| 종료일이 시작일보다 앞섬 | 400 | 종료일은 시작일과 같거나 이후여야 합니다. |
+| 기간이 366일 초과 | 400 | 기간은 1년을 넘을 수 없습니다. |
+| 국가근로 종료일이 기간 밖 | 400 | 국가근로 종료일은 기간 안의 날짜여야 합니다. |
+| 표시 시간 오류 | 400 | 표시 시간은 09:00~22:00 사이의 30분 단위입니다. |
+| 다른 기간과 겹침 | 409 | 다른 기간과 날짜가 겹칩니다. |
+| 휴일 이름이 비었거나 40자 초과 | 400 | 휴일 이름을(를) 확인해주세요. |
+| 같은 날짜의 휴일이 있음 | 409 | 이미 휴일로 등록된 날짜입니다. |
+| 일정이 비었거나 문자열이 아님(공백 제거 후) | 400 | 일정을 입력해주세요. |
+| 일정이 20자 초과 | 400 | 일정은 20자 이하로 입력해주세요. |
+| 휴일에 근무 추가·이동 | 400 | 휴일(성탄절)에는 근무를 넣을 수 없습니다. (괄호 안은 휴일 이름) |
+| 국가근로 종료 후 국가근로 학생 배정 | 400 | 국가근로 종료일(2027-02-12) 이후에는 국가근로 학생을 배정할 수 없습니다. |
