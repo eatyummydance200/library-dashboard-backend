@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 public interface ShiftRepository extends JpaRepository<Shift, Long> {
   List<Shift> findByDayGreaterThanEqualAndDayLessThanOrderByDayAscStartAscIdAsc(LocalDate start, LocalDate end);
   boolean existsByDayGreaterThanEqualAndDayLessThan(LocalDate start, LocalDate end);
+  long countByDay(LocalDate day);
   @Query("select count(s) > 0 from Shift s where s.day = :day and s.staff.id = :staffId and s.start < :end and s.end > :start and s.id <> :exclude")
   boolean overlaps(LocalDate day, Long staffId, int start, int end, Long exclude);
   /** [staff_id, day, minutes] rows, ordered by staff and day. */

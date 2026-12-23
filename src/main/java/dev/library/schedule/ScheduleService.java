@@ -10,8 +10,10 @@ import dev.library.staff.Staff;
 import dev.library.staff.StaffRepository;
 import dev.library.staff.StaffResponse;
 import dev.library.staff.WorkType;
+import dev.library.term.TermService;
 import dev.library.user.UserRepository;
 import java.time.*;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -25,15 +27,18 @@ public class ScheduleService {
   private final StaffHourOverrideRepository hours;
   private final StaffRepository staff;
   private final UserRepository users;
+  private final TermService terms;
   private final WriteLock lock;
 
   public ScheduleService(ShiftRepository shifts, ConfirmedShiftRepository confirmed,
-      StaffHourOverrideRepository hours, StaffRepository staff, UserRepository users, WriteLock lock) {
+      StaffHourOverrideRepository hours, StaffRepository staff, UserRepository users, TermService terms,
+      WriteLock lock) {
     this.shifts = shifts;
     this.confirmed = confirmed;
     this.hours = hours;
     this.staff = staff;
     this.users = users;
+    this.terms = terms;
     this.lock = lock;
   }
 
@@ -45,10 +50,29 @@ public class ScheduleService {
     return shifts.findByDayGreaterThanEqualAndDayLessThanOrderByDayAscStartAscIdAsc(start, end);
   }
 
-  public Object schedule(String week) {
+  public Object schedule(String week, String from, String to) {
+    var people = staff.findAllByOrderByIdAsc().stream().map(StaffResponse::from).toList();
+    if (from != null || to != null) {
+      // 기간 조회(양끝 포함). 있으면 week는 무시한다.
+      LocalDate first = rangeDay(from), last = rangeDay(to);
+      if (last.isBefore(first) || ChronoUnit.DAYS.between(first, last) + 1 > 366) fail("조회 기간을 확인해주세요.");
+      return Map.of("from", first, "to", last, "staff", people,
+          "shifts", shifts(first, last.plusDays(1)).stream().map(ShiftResponse::from).toList(),
+          "holidays", terms.holidays(first, last), "notes", terms.notes(first, last));
+    }
     LocalDate start = week(week);
-    return Map.of("week", start, "staff", staff.findAllByOrderByIdAsc().stream().map(StaffResponse::from).toList(),
-        "shifts", shifts(start, start.plusDays(7)).stream().map(ShiftResponse::from).toList());
+    return Map.of("week", start, "staff", people,
+        "shifts", shifts(start, start.plusDays(7)).stream().map(ShiftResponse::from).toList(),
+        "holidays", terms.holidays(start, start.plusDays(6)), "notes", terms.notes(start, start.plusDays(6)));
+  }
+
+  private static LocalDate rangeDay(String value) {
+    if (value == null) fail("조회 기간을 확인해주세요.");
+    try {
+      return day(value);
+    } catch (AppException e) {
+      throw new AppException(400, "조회 기간을 확인해주세요.");
+    }
   }
 
   public Object originalSchedule() {
@@ -176,6 +200,7 @@ public class ScheduleService {
     LocalDate day = day(body.get("day"));
     if (day.getDayOfWeek().getValue() > 5) fail("평일 날짜를 선택해주세요.");
     var input = input(body, true);
+    terms.checkShiftDay(day, input.staff());
     if (shifts.overlaps(day, input.staff().getId(), input.start(), input.end(), exclude))
       throw new AppException(409, "같은 사람의 근무 시간이 겹칩니다.");
     shift.setStaff(input.staff());
@@ -225,22 +250,34 @@ public class ScheduleService {
       if (!overwrite) return Map.of("ok", false, "existing", existing.size());
       shifts.deleteAllInBatch(existing);
     }
-    int count = 0, skipped = 0;
+    // 휴일과 국가근로 종료 후 날짜는 막지 않고 건너뛴 수를 알려준다.
+    var rules = terms.rules(target, target.plusDays(6));
+    int count = 0, skipped = 0, holidaySkipped = 0, nationalSkipped = 0;
     for (var entry : entries) {
       if (!entry.getStaff().isActive()) {
         skipped++;
         continue;
       }
+      LocalDate day = target.plusDays(entry.getWeekday() - 1);
+      if (rules.holiday(day) != null) {
+        holidaySkipped++;
+        continue;
+      }
+      if (rules.nationalEnded(day, entry.getStaff())) {
+        nationalSkipped++;
+        continue;
+      }
       var shift = new Shift();
       shift.setStaff(entry.getStaff());
-      shift.setDay(target.plusDays(entry.getWeekday() - 1));
+      shift.setDay(day);
       shift.setStart(entry.getStart());
       shift.setEnd(entry.getEnd());
       shift.setRole(entry.getRole());
       shifts.save(shift);
       count++;
     }
-    return Map.of("ok", true, "count", count, "skipped", skipped);
+    return Map.of("ok", true, "count", count, "skipped", skipped,
+        "holiday_skipped", holidaySkipped, "national_skipped", nationalSkipped);
   }
 
   private List<ShiftResponse> active(List<Shift> entries, ZonedDateTime at) {

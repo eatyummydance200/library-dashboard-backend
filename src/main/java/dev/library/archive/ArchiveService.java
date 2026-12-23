@@ -133,8 +133,6 @@ public class ArchiveService {
     boolean done = bool(body.get("completed"), "완료 여부를 확인해주세요.");
     lock.acquire();
     var task = tasks.findById(id).orElseThrow(() -> new AppException(404, "신문사 과월호 항목을 찾을 수 없습니다."));
-    if (!"admin".equals(actor.role()) && !Objects.equals(task.getAssignment().getStaff().getId(), actor.staffId()))
-      throw new AppException(403, "본인이 담당한 신문사만 완료 체크할 수 있습니다.");
     if (task.isCompleted() != done) {
       task.setCompleted(done);
       task.setCompletedBy(done ? users.getReferenceById(actor.id()) : null);

@@ -15,8 +15,9 @@ public class ScheduleController {
   }
 
   @GetMapping("/api/schedule")
-  Object schedule(@RequestParam(required = false) String week) {
-    return service.schedule(week);
+  Object schedule(@RequestParam(required = false) String week, @RequestParam(required = false) String from,
+      @RequestParam(required = false) String to) {
+    return service.schedule(week, from, to);
   }
 
   @GetMapping("/api/schedule/original")
